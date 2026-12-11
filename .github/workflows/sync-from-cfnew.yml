@@ -19,19 +19,36 @@ jobs:
         id: get_latest
         run: |
           # 获取最新 release 信息
+          # 用 GITHUB_TOKEN 调用 API：未登录请求每小时只让 60 次，共用 IP 很容易撞上限；
+          # token 可提到每小时 1000 次。-f 让 curl 在 HTTP 报错时直接失败，不返回空内容。
           echo "正在获取最新发布信息..."
-          LATEST_RELEASE=$(curl -s https://api.github.com/repos/byJoey/cfnew/releases/latest)
-          
+          LATEST_RELEASE=""
+          for i in 1 2 3; do
+            LATEST_RELEASE=$(curl -s -f -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://api.github.com/repos/byJoey/cfnew/releases/latest) && break
+            echo "第 $i 次请求失败，5 秒后重试..."
+            sleep 5
+          done
+
           # 使用 sed 提取版本号（兼容性更好）
           VERSION=$(echo "$LATEST_RELEASE" | sed -n 's/.*"tag_name": "\([^"]*\)".*/\1/p')
-          
+
+          if [ -z "$VERSION" ]; then
+            echo "错误：未获取到版本号，API 返回内容："
+            echo "$LATEST_RELEASE" | head -c 500
+            exit 1
+          fi
+
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "最新版本: $VERSION"
-          
+
           # 获取所有 assets 文件
           ASSETS_URL=$(echo "$LATEST_RELEASE" | sed -n 's/.*"assets_url": "\([^"]*\)".*/\1/p')
+          if [ -z "$ASSETS_URL" ]; then
+            echo "错误：未获取到文件列表地址"
+            exit 1
+          fi
           echo "正在获取文件列表..."
-          ASSETS=$(curl -s "$ASSETS_URL")
+          ASSETS=$(curl -s -f -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" "$ASSETS_URL")
           
           # 查找 Pages.zip 文件
           # 使用更可靠的方法查找包含 Pages.zip 的下载 URL
